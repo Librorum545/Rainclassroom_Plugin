@@ -12,7 +12,8 @@ const server = http.createServer((req, res) => {
     if (loader) {
         // Unlike a plain <script>, userscript `window` is not necessarily the
         // page WindowProxy, and changing sandbox.fetch need not affect the page.
-        const source = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
+        const source = fs.readFileSync(path.join(root, url.searchParams.has('embedded')
+            ? 'rainclassroom-embedded.user.js' : 'main.js'), 'utf8');
         res.end(`(() => {
             const sandbox = { top: window.top, fetch: async () => { throw new Error('Sandbox fetch must not be used'); },
                 addEventListener: window.addEventListener.bind(window), jspdf: window.jspdf };

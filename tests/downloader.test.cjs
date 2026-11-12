@@ -239,9 +239,10 @@ test('frame captures only dispatch string events on the top document; unrelated 
     const h = harness({ top: { document: topDoc } });
     h.processApiResponse(h.CONFIG.FETCH_URL, payload);
     h.processApiResponse('https://evil.test/lesson/presentation/fetch', payload);
-    assert.equal(messages.length, 1);
-    assert.equal(typeof messages[0], 'string');
-    assert.equal(JSON.parse(messages[0]).url, h.CONFIG.FETCH_URL);
+    assert.equal(messages.length, 2); // Sanitized preview deck plus the original download capture.
+    assert.ok(messages.every(message => typeof message === 'string'));
+    assert.equal(JSON.parse(messages.find(message => JSON.parse(message).kind === 'api')).url, h.CONFIG.FETCH_URL);
+    assert.equal(JSON.parse(messages.find(message => JSON.parse(message).kind === 'quiz')).event.type, 'deck');
     assert.equal(h.storage.getItem(stateKey), null);
     assert.equal(h.STATE.pendingItems.length, 0);
     assert.equal(h.isVideoUrl('https://evil.test/ks-playback.xuetangx.com/liveRecordLive/v.mp4'), false);
@@ -274,14 +275,14 @@ test('early frame captures retry across sandboxes until the top document acknowl
     const child = harness({ pageWindow: { top: page } });
     child.setupFrameRelay();
     child.processApiResponse(child.CONFIG.FETCH_URL, payload);
-    assert.equal(messages.length, 1);
+    assert.equal(messages.length, 2);
     top.setupFrameListener();
     child.intervals[0]();
     await tick();
-    assert.equal(messages.length, 2);
+    assert.equal(messages.length, 4);
     assert.equal(top.STATE.pendingItems.length, 1);
     child.intervals[0]();
-    assert.equal(messages.length, 2);
+    assert.equal(messages.length, 4);
 });
 
 test('a cross-origin top document remains inaccessible and cannot receive captures', () => {

@@ -32,7 +32,7 @@
         document.getElementById('menus').append(button);
     });
     window.GM_xmlhttpRequest = options => {
-        const timer = setTimeout(() => {
+        const timer = setTimeout(async () => {
             if (options.method === 'POST' && options.url.includes('/chat/completions')) {
                 options.onload({ status: 200, responseText: JSON.stringify({ choices: [{ message: {
                     content: '{"answer":["B"],"explanation":"这是一条本地模拟建议。"}',
@@ -46,7 +46,9 @@
             const video = options.url.includes('.mp4');
             const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1ioAAAAASUVORK5CYII='), c => c.charCodeAt(0));
             const blob = new Blob([video ? 'simulated video bytes' : png], { type: video ? 'video/mp4' : 'image/png' });
-            options.onload({ status: 200, response: blob, responseHeaders: 'Content-Length: ' + blob.size });
+            options.onload({ status: 200,
+                response: options.responseType === 'arraybuffer' ? await blob.arrayBuffer() : blob,
+                responseHeaders: 'Content-Length: ' + blob.size });
         }, 300);
         return { abort() { clearTimeout(timer); options.onabort?.(); } };
     };
@@ -79,7 +81,9 @@
         slides: [{ index: 1, cover: 'https://example.test/image.jpg', problem: simulatedQuestion }],
     } }), { headers: { 'Content-Type': 'application/json' } });
 </script>
-<script src="/userscript-loader.js"></script>
+<script>
+    document.write('<script src="/userscript-loader.js' + (new URLSearchParams(location.search).has('embedded') ? '?embedded=1' : '') + '"><\/script>');
+</script>
 <h1>Downloader UI regression fixture</h1>
 <p>所有资源与保存回调均为模拟，不会访问真实课程或写入磁盘。默认网络请求失败，勾选下方选项可模拟成功下载。</p>
 <p>The userscript runs with a separate sandbox window and the real page exposed as unsafeWindow.</p>
@@ -98,14 +102,21 @@
 <button id="save-success">确认下一次保存成功（模拟）</button>
 <button id="save-failure">拒绝下一次保存（模拟）</button>
 <output id="export-status">尚无保存请求</output>
-<p><button id="quiz-publish">发布模拟选择题</button><button id="quiz-finish">结束模拟题</button></p>
+<p><button id="quiz-preview">加载模拟题目课件（不发题）</button><button id="quiz-publish">发布模拟选择题</button><button id="quiz-finish">结束模拟题</button></p>
 <output id="quiz-output">尚未提交模拟答案</output>
 <div id="frames"></div>
 <script>
     const quizSocket = new WebSocket('wss://pro.yuketang.cn/wsapp/');
-    document.getElementById('quiz-publish').onclick = async () => {
+    const prepareQuestion = () => {
         simulatedQuestion = { problemId: 'fixture-' + Date.now() + '-' + (++quizCounter), problemType: 1,
             body: '测试：1 + 1 = ?', options: [{ key: 'A', value: '1' }, { key: 'B', value: '2' }], result: null };
+    };
+    document.getElementById('quiz-preview').onclick = async () => {
+        prepareQuestion();
+        await fetch('https://pro.yuketang.cn/api/v3/lesson/presentation/fetch?lesson_id=fixture-lesson&presentation_id=fixture-preview');
+    };
+    document.getElementById('quiz-publish').onclick = async () => {
+        if (!simulatedQuestion) prepareQuestion();
         await fetch('https://pro.yuketang.cn/api/v3/lesson/presentation/fetch');
         setTimeout(() => quizSocket.emit({ op: 'unlockproblem', lessonid: 'fixture-lesson',
             problem: { prob: simulatedQuestion.problemId, dt: Date.now(), limit: 60 } }), 100);
@@ -147,7 +158,8 @@
     if (location.pathname === '/qrconnect') {
         document.body.innerHTML = '<p>QR login placeholder (test pattern)</p><div id="qr-placeholder"></div>';
     } else if (depth < 2) {
-        const frame = document.createElement('iframe'); frame.id = 'course-frame'; frame.src = '/frame?depth=' + (depth + 1);
+        const frame = document.createElement('iframe'); frame.id = 'course-frame';
+        frame.src = '/frame?depth=' + (depth + 1) + (new URLSearchParams(location.search).has('embedded') ? '&embedded=1' : '');
         document.getElementById('frames').append(frame);
     }
 </script>
