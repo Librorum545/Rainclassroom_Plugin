@@ -80,11 +80,23 @@
         output() { return new Blob(['simulated PDF bytes'], { type: 'application/pdf' }); }
     } };
     let captureIndex = 0;
-    window.fetch = async () => new Response(JSON.stringify({ data: {
-        activityId: `${location.pathname}-${location.search}-${++captureIndex}`,
-        title: `Fixture ${location.pathname} ${captureIndex} <safe text>`,
-        slides: [{ index: 1, cover: 'https://fe-static-yuketang.yuketang.cn/image.png', problem: simulatedQuestion }],
-    } }), { headers: { 'Content-Type': 'application/json' } });
+    window.fixtureAutoJoin = {
+        requests: [],
+        setLessons: lessons => sessionStorage.setItem('fixture-active-lessons', JSON.stringify(lessons)),
+    };
+    window.fetch = async (input, init) => {
+        if (new URL(String(input), location.href).pathname.endsWith('/classroom/on-lesson')) {
+            window.fixtureAutoJoin.requests.push({ url: String(input), credentials: init?.credentials });
+            return new Response(JSON.stringify({ data: {
+                onLessonClassrooms: JSON.parse(sessionStorage.getItem('fixture-active-lessons') || '[]'),
+            } }), { headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({ data: {
+            activityId: `${location.pathname}-${location.search}-${++captureIndex}`,
+            title: `Fixture ${location.pathname} ${captureIndex} <safe text>`,
+            slides: [{ index: 1, cover: 'https://fe-static-yuketang.yuketang.cn/image.png', problem: simulatedQuestion }],
+        } }), { headers: { 'Content-Type': 'application/json' } });
+    };
 </script>
 <script src="/userscript-loader.js"></script>
 <h1>Downloader UI regression fixture</h1>

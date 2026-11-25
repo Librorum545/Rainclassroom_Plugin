@@ -2,11 +2,11 @@
 // @name         Rain Classroom Courseware Plugin
 // @name:zh-CN   雨课堂课程助手
 // @namespace    https://github.com/Librorum545/Rainclassroom_Plugin
-// @version      1.7.0
+// @version      1.8.0
 // @updateURL    https://raw.githubusercontent.com/Librorum545/Rainclassroom_Plugin/main/main.js
 // @downloadURL  https://raw.githubusercontent.com/Librorum545/Rainclassroom_Plugin/main/main.js
-// @description  Download Rain Classroom courseware and recordings, with optional quiz assistance
-// @description:zh-CN 雨课堂课件与录播下载，可选答题辅助
+// @description  Download Rain Classroom resources, with optional classroom entry and quiz assistance
+// @description:zh-CN 雨课堂课件与录播下载，可选自动进课堂和答题辅助
 // @author       Librorum
 // @match        https://pro.yuketang.cn/*
 // @icon         https://pro.yuketang.cn/favicon.ico
@@ -2797,6 +2797,10 @@
 
     function diagnosticSettingsSnapshot() {
         return {
+            autoJoin: {
+                ...autoJoinSettings, status: autoJoinState.message, failures: autoJoinState.failures,
+                currentLessonId: autoJoinCurrentLesson(),
+            },
             quiz: {
                 enabled: quizSettings.enabled === true,
                 mode: quizSettings.mode,
@@ -3865,6 +3869,7 @@
                 <nav id="rc-tabs" aria-label="助手功能">
                     <button id="rc-tab-download" aria-pressed="true">课件与录播</button>
                     <button id="rc-tab-answer" aria-pressed="false">答题助手</button>
+                    <button id="rc-tab-auto-join" aria-pressed="false">自动进课堂</button>
                 </nav>
                 <section id="rc-download-view">
                 <!-- Stats Bar -->
@@ -3944,6 +3949,20 @@
                     </form>
                     <p id="rc-quiz-message" role="status"></p>
                     <div id="rc-quiz-results" aria-live="polite"></div>
+                </section>
+                <section id="rc-auto-join-view" hidden>
+                    <div id="rc-auto-join-status" role="status" aria-live="polite"></div>
+                    <form id="rc-auto-join-form">
+                        <label class="rc-check"><input id="rc-auto-join-enabled" type="checkbox">开启自动进课堂</label>
+                        <label>班级 ID（可留空）<input id="rc-auto-join-classroomIds" type="text" autocomplete="off" maxlength="10200" placeholder="多个 ID 用逗号分隔"></label>
+                        <div class="rc-auto-join-fields">
+                            <label>检测间隔（秒）<input id="rc-auto-join-interval" type="number" min="5" max="300" step="1" required></label>
+                            <label>截止时间（可留空）<input id="rc-auto-join-expiresAt" type="datetime-local"></label>
+                        </div>
+                        <div class="rc-form-actions"><button type="submit">保存并应用</button><button id="rc-auto-join-stop" type="button">立即停用</button></div>
+                    </form>
+                    <p class="rc-help">进入课堂会离开当前页面。下载或保存未完成、已开启的 AI 答题密钥仅在本页有效时，将暂缓进入。答题仍按“答题助手”的设置运行。</p>
+                    <div id="rc-auto-join-lessons" aria-live="polite"></div>
                 </section>
             </div>
             <div id="rc-log-manager" role="dialog" aria-modal="true" aria-labelledby="rc-log-manager-title" hidden>
@@ -4035,6 +4054,7 @@
             }, { actionId });
         });
         setupQuizForm();
+        setupAutoJoinForm();
 
         // Monitor pending list changes, control empty state hint
         const observer = new MutationObserver(() => {
@@ -4264,18 +4284,18 @@
                 z-index: 2147483647; border: 1px solid #89b4fa; border-radius: 22px;
                 background: #1e1e2e; color: #cdd6f4; min-height: 44px; padding: 10px 16px; cursor: pointer; }
             #rc-tabs { display: flex; gap: 6px; padding: 10px 14px; background: #181825; }
-            #rc-tabs button, #rc-quiz-form button { border: 1px solid #45475a; color: #cdd6f4;
+            #rc-tabs button, #rc-quiz-form button, #rc-auto-join-form button { border: 1px solid #45475a; color: #cdd6f4;
                 background: #313244; border-radius: 8px; padding: 9px 12px; cursor: pointer; min-height: 40px; }
-            #rc-tabs button { flex: 1; }
+            #rc-tabs button { flex: 1; min-width: 0; padding-inline: 6px; }
             #rc-tabs button[aria-pressed="true"] { background: #89b4fa22; border-color: #89b4fa; color: #b4d2ff; }
-            #rc-answer-view { padding: 12px 14px; }
-            #rc-quiz-status { color: #a6e3a1; font-weight: 600; }
-            #rc-quiz-form { display: grid; gap: 12px; margin: 12px 0; }
-            #rc-quiz-form label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-            #rc-quiz-form input:not([type="checkbox"]), #rc-quiz-form select { width: 100%; min-width: 0;
+            #rc-answer-view, #rc-auto-join-view { padding: 12px 14px; }
+            #rc-quiz-status, #rc-auto-join-status { color: #a6e3a1; font-weight: 600; }
+            #rc-quiz-form, #rc-auto-join-form { display: grid; gap: 12px; margin: 12px 0; }
+            #rc-quiz-form label, #rc-auto-join-form label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+            #rc-quiz-form input:not([type="checkbox"]), #rc-quiz-form select, #rc-auto-join-form input:not([type="checkbox"]) { width: 100%; min-width: 0;
                 font: inherit; padding: 9px; border: 1px solid #585b70; border-radius: 7px;
                 background: #181825; color: #cdd6f4; min-height: 40px; }
-            #rc-quiz-form .rc-check { flex-direction: row; align-items: center; }
+            #rc-quiz-form .rc-check, #rc-auto-join-form .rc-check { flex-direction: row; align-items: center; }
             /* The host's desktop CSS resets ALL inputs to appearance:none and
                border:none. Restore native controls, including download choices. */
             #rc-panel-container input[type="checkbox"] {
@@ -4288,7 +4308,10 @@
                 accent-color: #89b4fa; cursor: pointer;
             }
             #rc-panel-container input[type="checkbox"]:focus-visible { outline: 2px solid #89b4fa !important; outline-offset: 3px; }
-            #rc-quiz-form .rc-check { min-height: 36px; cursor: pointer; }
+            #rc-quiz-form .rc-check, #rc-auto-join-form .rc-check { min-height: 36px; cursor: pointer; }
+            .rc-auto-join-fields { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px; }
+            #rc-auto-join-status, #rc-auto-join-lessons { overflow-wrap: anywhere; }
+            #rc-auto-join-lessons p { margin: 0; padding: 8px 0; border-top: 1px solid #45475a; color: #bac2de; }
             .rc-field-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
             .rc-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
             #rc-quiz-message, .rc-quiz-result { overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -4303,10 +4326,11 @@
                     max-height: calc(78dvh - env(safe-area-inset-bottom)); border-radius: 14px; }
                 #rc-panel-header { padding: 6px 10px; }
                 #rc-panel-container button, #rc-panel-container .rc-item-label { min-height: 44px; }
-                #rc-quiz-form input:not([type="checkbox"]), #rc-quiz-form select { font-size: 16px; }
+                #rc-quiz-form input:not([type="checkbox"]), #rc-quiz-form select, #rc-auto-join-form input:not([type="checkbox"]) { font-size: 16px; }
                 #rc-status-bar { flex-wrap: wrap; gap: 6px 14px; }
                 .rc-field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-                #rc-answer-view { padding: 10px; }
+                #rc-answer-view, #rc-auto-join-view { padding: 10px; }
+                .rc-auto-join-fields { grid-template-columns: minmax(0, 1fr); }
                 #rc-log-manager { padding: 8px; }
                 #rc-log-manager-dialog { padding: 12px; }
                 #rc-log-manager-actions button { flex-basis: calc(50% - 4px); }
@@ -4345,6 +4369,324 @@
         window.addEventListener('resize', () => {
             for (const key of ['left', 'top', 'right', 'bottom']) panel.style[key] = '';
         });
+    }
+
+    // ==================== Optional homepage classroom entry ====================
+    const AUTO_JOIN_SETTINGS_KEY = 'rc_auto_join_settings_v1';
+    const AUTO_JOIN_PRESENCE_KEY = 'rc_auto_join_presence_v1';
+    const AUTO_JOIN_DEFAULTS = { enabled: false, interval: 15, classroomIds: '', expiresAt: 0 };
+    // API candidates and fullscreen route follow ZaytsevZY/yuketang-helper-auto.
+    const AUTO_JOIN_PATHS = ['/api/v3/classroom/on-lesson', '/mooc-api/v1/lms/classroom/on-lesson', '/apiv3/classroom/on-lesson'];
+    let autoJoinSettings = { ...AUTO_JOIN_DEFAULTS };
+    const autoJoinState = { timer: null, controller: null, busy: false, navigating: false, revision: 0,
+        failures: 0, message: '自动进课堂已关闭', lessons: [], preferredPath: '', suspended: false };
+
+    function autoJoinId(value) {
+        if (typeof value === 'number' && !Number.isSafeInteger(value)) return '';
+        return typeof value === 'string' || typeof value === 'number'
+            ? (/^[\w-]{1,100}$/.test(String(value)) ? String(value) : '') : '';
+    }
+
+    function validateAutoJoinSettings(input) {
+        const ids = [...new Set(String(input?.classroomIds || '').trim().split(/[\s,，]+/).filter(Boolean))];
+        if (ids.length > 100 || ids.some(id => !autoJoinId(id))) throw new Error('班级 ID 格式无效');
+        const interval = Number(input?.interval ?? AUTO_JOIN_DEFAULTS.interval);
+        if (!Number.isFinite(interval) || interval < 5 || interval > 300) throw new Error('检测间隔应为 5 至 300 秒');
+        const expiresAt = Number(input?.expiresAt ?? 0);
+        if (!Number.isFinite(expiresAt) || expiresAt < 0) throw new Error('截止时间无效');
+        return { enabled: input?.enabled === true, interval, classroomIds: ids.join(', '), expiresAt };
+    }
+
+    function loadAutoJoinSettings() {
+        try { return validateAutoJoinSettings(sharedStorageGet(AUTO_JOIN_SETTINGS_KEY, AUTO_JOIN_DEFAULTS)); }
+        catch (err) { return { ...AUTO_JOIN_DEFAULTS }; }
+    }
+
+    function setAutoJoinMessage(message, level = 'info') {
+        if (autoJoinState.message === message) return;
+        autoJoinState.message = message;
+        recordDiagnosticEvent('auto-join', 'status', message, {}, { level, userVisible: true });
+        renderAutoJoinStatus();
+    }
+
+    function renderAutoJoinStatus() {
+        const status = document.getElementById('rc-auto-join-status');
+        if (status) status.textContent = autoJoinState.message;
+        const list = document.getElementById('rc-auto-join-lessons');
+        if (!list) return;
+        list.replaceChildren();
+        for (const lesson of autoJoinState.lessons) {
+            const row = document.createElement('p');
+            row.textContent = `${lesson.title || '课堂'} · 班级 ${lesson.classroomId || '未知'} · 课堂 ${lesson.lessonId}`;
+            list.append(row);
+        }
+    }
+
+    function autoJoinHomepage() {
+        return IS_TOP_WINDOW && !autoJoinState.suspended && !isLoginScreen()
+            && /^\/(?:v2\/web(?:\/index)?|web)?\/?$/.test(location.pathname);
+    }
+
+    function autoJoinCurrentLesson() {
+        const match = /^\/lesson\/(?:fullscreen|student)\/v3\/([\w-]+)\/?$/.exec(location.pathname);
+        return match ? autoJoinId(match[1]) : '';
+    }
+
+    function readAutoJoinPresence() {
+        const entries = JSON.parse(localStorage.getItem(AUTO_JOIN_PRESENCE_KEY) || '{}');
+        if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('课堂去重记录无效');
+        return Object.fromEntries(Object.entries(entries).filter(([id, entry]) => autoJoinId(id)
+            && entry && typeof entry.owner === 'string' && Number.isFinite(entry.until) && entry.until > Date.now()));
+    }
+
+    async function withAutoJoinPresence(work) {
+        const update = () => {
+            const entries = readAutoJoinPresence();
+            const result = work(entries);
+            localStorage.setItem(AUTO_JOIN_PRESENCE_KEY, JSON.stringify(entries));
+            return result;
+        };
+        if (navigator.locks) return navigator.locks.request(AUTO_JOIN_PRESENCE_KEY, update);
+        return update();
+    }
+
+    async function recordAutoJoinPresence() {
+        if (!IS_TOP_WINDOW || autoJoinState.suspended) return;
+        const id = autoJoinCurrentLesson();
+        if (!id) return;
+        try { await withAutoJoinPresence(entries => { entries[id] = { owner: frameId, until: Date.now() + 45000 }; }); }
+        catch (err) { /* Presence is advisory; failed storage must not interrupt the classroom. */ }
+    }
+
+    function parseAutoJoinLessons(payload) {
+        if (!payload || typeof payload !== 'object') throw new Error('课堂列表格式无效');
+        if (payload.code !== undefined && ![0, 200].includes(Number(payload.code))) {
+            throw Object.assign(new Error('课堂列表返回错误 ' + String(payload.code).slice(0, 30)),
+                { authentication: Number(payload.code) === 401 });
+        }
+        const data = payload.data ?? payload.result ?? payload;
+        const list = Array.isArray(data) ? data : data?.onLessonClassrooms ?? data?.on_lesson_classrooms;
+        if (!Array.isArray(list)) throw new Error('课堂列表格式无效');
+        const unique = new Map();
+        for (const item of list.slice(0, 1000)) {
+            if (!item || typeof item !== 'object') continue;
+            const lessonId = autoJoinId(item.lessonId ?? item.lesson_id ?? item.id);
+            if (!lessonId) continue;
+            // The on-lesson API itself identifies live classrooms; status can be absent.
+            unique.set(lessonId, { lessonId, classroomId: autoJoinId(item.classroomId ?? item.classroom_id),
+                title: String(item.title ?? item.lessonName ?? item.lesson_name ?? item.classroomName
+                    ?? item.classroom_name ?? item.courseName ?? item.course_name ?? item.name ?? '').slice(0, 200) });
+        }
+        return [...unique.values()];
+    }
+
+    async function fetchAutoJoinLessons(revision) {
+        const paths = [...new Set([autoJoinState.preferredPath, ...AUTO_JOIN_PATHS].filter(Boolean))];
+        let empty = false;
+        let lastError;
+        let authenticationError;
+        for (const path of paths) {
+            if (revision !== autoJoinState.revision || !autoJoinSettings.enabled) return [];
+            const controller = new AbortController();
+            autoJoinState.controller = controller;
+            const timeout = setTimeout(() => controller.abort(), 10000);
+            try {
+                const response = await PAGE_WINDOW.fetch(new URL(path, location.origin).href, {
+                    method: 'GET', credentials: 'include', cache: 'no-store', signal: controller.signal,
+                });
+                if (response.status === 401) throw Object.assign(new Error('登录已失效'), { authentication: true });
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                if (response.url) {
+                    const final = new URL(response.url, location.href);
+                    if (isLoginUrl(final.href)) throw Object.assign(new Error('登录已失效'), { authentication: true });
+                    if (final.origin !== location.origin || !AUTO_JOIN_PATHS.includes(final.pathname.replace(/\/$/, ''))) {
+                        throw new Error('课堂接口重定向到未授权地址');
+                    }
+                }
+                const text = await response.text();
+                if (text.length > CONFIG.MAX_API_BYTES) throw new Error('课堂列表响应过大');
+                const lessons = parseAutoJoinLessons(JSON.parse(text));
+                empty = true;
+                if (lessons.length) { autoJoinState.preferredPath = path; return lessons; }
+            } catch (err) {
+                if (err.authentication) authenticationError = err;
+                lastError = err;
+            } finally {
+                clearTimeout(timeout);
+                if (autoJoinState.controller === controller) autoJoinState.controller = null;
+            }
+        }
+        if (!empty) throw authenticationError || lastError || new Error('未能读取课堂列表');
+        return [];
+    }
+
+    function scheduleAutoJoinCheck(delay = 0) {
+        clearTimeout(autoJoinState.timer);
+        autoJoinState.timer = null;
+        if (!IS_TOP_WINDOW || autoJoinState.suspended || !autoJoinSettings.enabled || autoJoinState.navigating) return;
+        const left = autoJoinSettings.expiresAt ? Math.max(0, autoJoinSettings.expiresAt - Date.now()) : Infinity;
+        autoJoinState.timer = setTimeout(() => { autoJoinState.timer = null; runAutoJoinCheck(); }, Math.min(delay, left));
+    }
+
+    function stopExpiredAutoJoin() {
+        if (!autoJoinSettings.expiresAt || autoJoinSettings.expiresAt > Date.now()) return false;
+        applyAutoJoinSettings({ ...autoJoinSettings, enabled: false });
+        try { sharedStorageSet(AUTO_JOIN_SETTINGS_KEY, autoJoinSettings); } catch (err) {}
+        setAutoJoinMessage('已到截止时间，自动进课堂已停止');
+        syncAutoJoinForm();
+        return true;
+    }
+
+    function autoJoinNavigationBlock() {
+        if (STATE.isProcessing || STATE.downloadQueue.length || STATE.runningItems.size || STATE.readyFiles.size) {
+            return '检测到课堂；下载或保存尚未完成，暂缓进入';
+        }
+        if (quizSettings.enabled && quizSettings.mode !== 'random' && quizSettings.apiKey
+            && (!quizSettings.rememberKey || !hasManagerStorage)) {
+            return '检测到课堂；AI Key 仅在本页有效，请先记住密钥或停用答题再自动进入';
+        }
+        return '';
+    }
+
+    async function runAutoJoinCheck() {
+        if (!IS_TOP_WINDOW || autoJoinState.suspended || autoJoinState.busy || autoJoinState.navigating || !autoJoinSettings.enabled) return;
+        if (stopExpiredAutoJoin()) return;
+        const revision = autoJoinState.revision;
+        const sourceUrl = location.href;
+        const stillCurrent = () => revision === autoJoinState.revision && autoJoinSettings.enabled
+            && !autoJoinState.suspended && location.href === sourceUrl && autoJoinHomepage();
+        autoJoinState.busy = true;
+        try {
+            if (!autoJoinHomepage()) {
+                setAutoJoinMessage(autoJoinCurrentLesson() ? '已在课堂内，自动进入待命' : '等待已登录的课程首页');
+                return;
+            }
+            const lessons = await fetchAutoJoinLessons(revision);
+            if (revision !== autoJoinState.revision || stopExpiredAutoJoin() || !stillCurrent()) return;
+            autoJoinState.lessons = lessons;
+            autoJoinState.failures = 0;
+            renderAutoJoinStatus();
+            const filter = new Set(autoJoinSettings.classroomIds.split(/[,\s]+/).filter(Boolean));
+            const matches = lessons.filter(item => !filter.size || filter.has(item.classroomId));
+            if (!matches.length) { setAutoJoinMessage(filter.size ? '等待所选班级开课' : '等待开课'); return; }
+            if (matches.length > 1) { setAutoJoinMessage('检测到多个课堂，请填写班级 ID 缩小范围'); return; }
+            const lesson = matches[0];
+            const blocked = autoJoinNavigationBlock();
+            if (blocked) { setAutoJoinMessage(blocked, 'warn'); return; }
+            const claimed = await withAutoJoinPresence(entries => {
+                if (!stillCurrent() || autoJoinNavigationBlock() || (autoJoinSettings.expiresAt && autoJoinSettings.expiresAt <= Date.now())) return false;
+                if (entries[lesson.lessonId]) return false;
+                entries[lesson.lessonId] = { owner: frameId, until: Date.now() + 30000 };
+                return true;
+            });
+            if (!claimed) { setAutoJoinMessage('课堂已在其他页面打开，或进入条件已改变'); return; }
+            if (!stillCurrent() || autoJoinNavigationBlock() || stopExpiredAutoJoin()) {
+                await withAutoJoinPresence(entries => { if (entries[lesson.lessonId]?.owner === frameId) delete entries[lesson.lessonId]; });
+                return;
+            }
+            setAutoJoinMessage('正在进入：' + (lesson.title || lesson.lessonId));
+            recordDiagnosticEvent('auto-join', 'navigation', '', { lessonId: lesson.lessonId, classroomId: lesson.classroomId });
+            autoJoinState.navigating = true;
+            try { PAGE_WINDOW.location.assign('/lesson/fullscreen/v3/' + encodeURIComponent(lesson.lessonId)); }
+            catch (err) {
+                autoJoinState.navigating = false;
+                await withAutoJoinPresence(entries => { if (entries[lesson.lessonId]?.owner === frameId) delete entries[lesson.lessonId]; });
+                throw err;
+            }
+        } catch (err) {
+            if (revision !== autoJoinState.revision) return;
+            if (err.authentication) {
+                applyAutoJoinSettings({ ...autoJoinSettings, enabled: false });
+                try { sharedStorageSet(AUTO_JOIN_SETTINGS_KEY, autoJoinSettings); } catch (error) {}
+                syncAutoJoinForm();
+                setAutoJoinMessage('登录已失效，请重新登录后启用自动进课堂', 'warn');
+            } else {
+                autoJoinState.failures++;
+                setAutoJoinMessage('自动进课堂检测失败：' + err.message + '；稍后重试', 'warn');
+            }
+        } finally {
+            autoJoinState.busy = false;
+            const delay = Math.min(300000, autoJoinSettings.interval * 1000 * 2 ** Math.min(5, autoJoinState.failures));
+            scheduleAutoJoinCheck(revision === autoJoinState.revision ? delay : 0);
+        }
+    }
+
+    function applyAutoJoinSettings(input) {
+        const settings = validateAutoJoinSettings(input);
+        autoJoinState.revision++;
+        autoJoinState.controller?.abort();
+        autoJoinSettings = settings;
+        autoJoinState.failures = 0;
+        setAutoJoinMessage(settings.enabled ? '自动进课堂已开启，等待检测' : '自动进课堂已关闭');
+        scheduleAutoJoinCheck();
+    }
+
+    function syncAutoJoinForm() {
+        const field = name => document.getElementById('rc-auto-join-' + name);
+        if (!field('form')) return;
+        field('enabled').checked = autoJoinSettings.enabled;
+        field('interval').value = autoJoinSettings.interval;
+        field('classroomIds').value = autoJoinSettings.classroomIds;
+        const date = autoJoinSettings.expiresAt ? new Date(autoJoinSettings.expiresAt) : null;
+        field('expiresAt').value = date
+            ? new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+    }
+
+    function setupAutoJoinForm() {
+        syncAutoJoinForm();
+        renderAutoJoinStatus();
+        const field = name => document.getElementById('rc-auto-join-' + name);
+        field('form').addEventListener('submit', event => {
+            event.preventDefault();
+            try {
+                const raw = field('expiresAt').value;
+                const settings = validateAutoJoinSettings({ enabled: field('enabled').checked,
+                    interval: field('interval').value, classroomIds: field('classroomIds').value,
+                    expiresAt: raw ? new Date(raw).getTime() : 0 });
+                if (settings.enabled && settings.expiresAt && settings.expiresAt <= Date.now()) throw new Error('请选择未来的截止时间');
+                sharedStorageSet(AUTO_JOIN_SETTINGS_KEY, settings);
+                applyAutoJoinSettings(settings);
+            } catch (err) { setAutoJoinMessage('设置未保存：' + err.message, 'warn'); }
+        });
+        field('stop').addEventListener('click', () => {
+            applyAutoJoinSettings({ ...autoJoinSettings, enabled: false });
+            syncAutoJoinForm();
+            try { sharedStorageSet(AUTO_JOIN_SETTINGS_KEY, autoJoinSettings); }
+            catch (err) { setAutoJoinMessage('本页已停用，但设置未写入存储', 'warn'); }
+        });
+    }
+
+    function setupAutoJoinMonitor() {
+        const rearm = () => {
+            recordAutoJoinPresence();
+            if (!autoJoinState.busy) scheduleAutoJoinCheck();
+        };
+        let lastUrl = location.href;
+        setInterval(() => {
+            recordAutoJoinPresence();
+            if (lastUrl !== location.href) { lastUrl = location.href; rearm(); }
+        }, 10000);
+        window.addEventListener('popstate', rearm);
+        window.addEventListener('hashchange', rearm);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) rearm(); });
+        window.addEventListener('pageshow', () => { autoJoinState.suspended = false; autoJoinState.navigating = false; rearm(); });
+        window.addEventListener('pagehide', () => {
+            autoJoinState.suspended = true;
+            autoJoinState.revision++;
+            clearTimeout(autoJoinState.timer);
+            autoJoinState.controller?.abort();
+        });
+        const reload = () => { applyAutoJoinSettings(loadAutoJoinSettings()); syncAutoJoinForm(); };
+        if (typeof GM_addValueChangeListener === 'function') GM_addValueChangeListener(AUTO_JOIN_SETTINGS_KEY,
+            (_key, _old, _value, remote) => { if (remote) reload(); });
+        window.addEventListener('storage', event => { if (!hasManagerStorage && event.key === AUTO_JOIN_SETTINGS_KEY) reload(); });
+        let bannerVisible = false;
+        new MutationObserver(() => {
+            const visible = !!document.querySelector('.onlesson .jump_lesson__bar');
+            if (visible && !bannerVisible && !autoJoinState.busy && autoJoinHomepage()) scheduleAutoJoinCheck(250);
+            bannerVisible = visible;
+        }).observe(document.body, { childList: true, subtree: true });
+        rearm();
     }
 
     // ==================== Optional classroom answering ====================
@@ -4429,9 +4771,9 @@
     }
 
     function setupQuizForm() {
-        for (const tab of ['download', 'answer']) {
+        for (const tab of ['download', 'answer', 'auto-join']) {
             document.getElementById('rc-tab-' + tab).addEventListener('click', () => {
-                for (const name of ['download', 'answer']) {
+                for (const name of ['download', 'answer', 'auto-join']) {
                     document.getElementById('rc-' + name + '-view').hidden = name !== tab;
                     document.getElementById('rc-tab-' + name).setAttribute('aria-pressed', String(name === tab));
                 }
@@ -5350,6 +5692,7 @@
             diagnosticErrorEvent('runtime', 'unhandled-rejection', event.reason, '未处理的异步异常');
         });
         if (IS_TOP_WINDOW) {
+            autoJoinSettings = loadAutoJoinSettings();
             let migrationWarning = '';
             try { quizSettings = loadQuizSettings(); }
             catch (err) { quizSettings = { ...QUIZ_DEFAULTS }; }
@@ -5418,6 +5761,7 @@
             injectStyles();
             uiReady = true;
             setupPageWatcher();
+            setupAutoJoinMonitor();
             recordDiagnosticEvent('lifecycle', 'ui-ready', '', { readyState: document.readyState }, { level: 'info' });
         };
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', onReady, { once: true });

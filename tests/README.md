@@ -6,7 +6,7 @@
 
 ### 1. Node 逻辑回归
 
-`tests/downloader.test.cjs` 与 `tests/quiz.test.cjs` 在 Node VM 中运行真实 `main.js`，模拟 `window`/`unsafeWindow`、存储、锁、网络、计时器、WebSocket 和保存回调。
+`tests/downloader.test.cjs`、`tests/quiz.test.cjs` 与 `tests/auto-join.test.cjs` 在 Node VM 中运行真实 `main.js`，模拟 `window`/`unsafeWindow`、存储、锁、网络、计时器、WebSocket 和保存回调。
 
 这层适合验证：
 
@@ -14,6 +14,7 @@
 - PDF/视频下载调度、HTTP Range、重试、取消、导出顺序和失败保留。
 - 答题默认关闭、发题消息、截止时间、AI 超时、随机兜底和防重复提交。
 - 用户脚本沙箱与真实页面窗口分离时的边界。
+- 自动进课堂的参考接口形状、兼容网关、班级筛选、截止和取消、跨标签页去重，以及下载和会话密钥的跳转保护。
 
 优点是毫秒级、可注入失败和可精确控制时间；缺点是 DOM 与浏览器实际行为被部分替身化。
 
@@ -26,6 +27,7 @@
 - `fetch`、WebSocket、媒体元素和 `window.request.post` 是可观察的本地替身。
 - `GM_xmlhttpRequest` 返回固定图片/视频，`GM_download` 等待测试主动成功或失败。
 - 二维码登录层、SPA 路由、重复注入和 320 像素移动端宽度均可复现。
+- 自动进课堂设置通过真实表单提交，从首页发现模拟课堂并跳转到 fullscreen 路由；验证默认关闭、截止时间校验、班级筛选、停止后持久化和移动端布局。
 
 这层验证真实浏览器中的注入时机、DOM/CSS、iframe 通信、点击链路和异步队列，不验证真实账号认证、网络协议是否已经变化或文件是否真的写入磁盘。
 
@@ -56,6 +58,7 @@
 
 - 完整自动测试需要 Node.js 22+ 和 Edge/Chrome。
 - 浏览器测试使用新临时 profile，不复用日常登录或扩展配置。
+- Edge 启动时跳过兼容层重启，防止启动器提前退出而让 CDP 测试误判失败。
 - 可用 `RC_BROWSER_PATH` 指定浏览器路径。
 - `npm run fixture` 只启动本地手动测试页，不启动真实雨课堂或外网服务。
 - 本地通过不能替代真实 Tampermonkey 权限、PDF/MP4 编码、磁盘落盘和线上协议漂移检查。

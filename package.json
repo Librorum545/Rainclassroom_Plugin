@@ -1,10 +1,10 @@
 {
   "name": "rainclassroom-plugin",
   "private": true,
-  "description": "Tampermonkey userscript for Rain Classroom courseware, recordings, and optional quiz assistance",
+  "description": "Tampermonkey userscript for Rain Classroom resources, optional classroom entry and quiz assistance",
   "scripts": {
     "check": "node --check main.js && node --check tests/browser-server.cjs && node --check tests/browser.test.cjs && node --check tests/ai-debug.mjs",
-    "test:unit": "node --test tests/downloader.test.cjs tests/quiz.test.cjs",
+    "test:unit": "node --test tests/downloader.test.cjs tests/quiz.test.cjs tests/auto-join.test.cjs",
     "test:browser": "node --test tests/browser.test.cjs",
     "test": "npm run check && npm run test:unit && npm run test:browser",
     "fixture": "node tests/browser-server.cjs",

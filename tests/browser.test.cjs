@@ -235,6 +235,7 @@ test('headless browser fixture covers userscript injection and classroom flows',
     const consoleErrors = [];
     try {
         browser = spawn(browserPath, [
+            '--edge-skip-compat-layer-relaunch',
             '--headless=new',
             '--disable-gpu',
             '--disable-extensions',
@@ -497,6 +498,90 @@ test('headless browser fixture covers userscript injection and classroom flows',
         assert.deepEqual(runtimeErrors, []);
         assert.deepEqual(consoleErrors, []);
         assert.deepEqual(await cdp.evaluate(`window.fixtureDiagnostics.errors`), []);
+    } finally {
+        await closeBrowser(browser, cdp);
+        cdp?.close();
+        await new Promise(resolve => fixture.server.close(resolve));
+        await removeProfile(profileDir);
+    }
+});
+
+test('auto-join settings drive homepage discovery and fullscreen navigation in Edge', { timeout: 60000 }, async t => {
+    const browserPath = findBrowser();
+    if (!browserPath || typeof WebSocket !== 'function') { t.skip('Requires Edge/Chrome and Node.js 22+'); return; }
+    const fixture = await startFixtureServer();
+    const profileDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'rc-auto-join-browser-'));
+    let browser;
+    let cdp;
+    const runtimeErrors = [];
+    try {
+        browser = spawn(browserPath, [
+            '--edge-skip-compat-layer-relaunch',
+            '--headless=new', '--disable-gpu', '--disable-extensions', '--disable-background-networking',
+            '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
+            '--remote-allow-origins=*', `--user-data-dir=${profileDir}`, 'about:blank',
+        ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+        const endpoint = await waitForDevtoolsEndpoint(browser);
+        cdp = new CdpClient(await createPageTarget(endpoint, 'about:blank'));
+        await cdp.connect();
+        await cdp.send('Runtime.enable');
+        await cdp.send('Page.enable');
+        cdp.on('Runtime.exceptionThrown', event => runtimeErrors.push(event.exceptionDetails?.text || 'Runtime exception'));
+        await cdp.send('Page.navigate', { url: fixture.url + 'v2/web/index' });
+        await waitFor(() => cdp.evaluate(`!!document.getElementById('rc-tab-auto-join')`), 'auto-join tab');
+        await cdp.evaluate(`document.getElementById('rc-tab-auto-join').click()`);
+        assert.equal(await cdp.evaluate(`document.getElementById('rc-auto-join-enabled').checked`), false);
+        assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.length`), 0);
+
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
+        const layout = await cdp.evaluate(`(() => {
+            const panel = document.getElementById('rc-panel-container');
+            const form = document.getElementById('rc-auto-join-form');
+            const controls = [...form.querySelectorAll('input, button')].map(el => {
+                const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width };
+            });
+            return { viewport: innerWidth, overflow: panel.scrollWidth > panel.clientWidth + 1, controls };
+        })()`);
+        assert.equal(layout.overflow, false, `Auto-join panel overflows: ${JSON.stringify(layout)}`);
+        assert.ok(layout.controls.every(control => control.left >= 0 && control.right <= layout.viewport && control.width > 0));
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
+
+        await cdp.evaluate(`(() => {
+            document.getElementById('rc-auto-join-enabled').checked = true;
+            document.getElementById('rc-auto-join-interval').value = '5';
+            document.getElementById('rc-auto-join-classroomIds').value = '999';
+            document.getElementById('rc-auto-join-expiresAt').value = '2000-01-01T00:00';
+            document.getElementById('rc-auto-join-form').requestSubmit();
+        })()`);
+        await waitForText(cdp, '#rc-auto-join-status', '未来的截止时间');
+        assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.length`), 0);
+
+        await cdp.evaluate(`(() => {
+            document.getElementById('rc-auto-join-expiresAt').value = '';
+            document.getElementById('rc-auto-join-form').requestSubmit();
+        })()`);
+        await waitForText(cdp, '#rc-auto-join-status', '等待所选班级开课');
+        assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.length`), 3);
+        assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.every(request => request.credentials === 'include')`), true);
+        await cdp.evaluate(`window.fixtureAutoJoin.setLessons([
+            { lessonId: 'fixture-auto-join', classroomId: '999', classroomName: '<Physics>' },
+            { lessonId: 'unrelated', classroomId: '888', status: 1 },
+        ])`);
+        await waitFor(() => cdp.evaluate(`location.pathname === '/lesson/fullscreen/v3/fixture-auto-join' && !!document.getElementById('rc-panel-container')`),
+            'API-discovered classroom navigation');
+        assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.length`), 0, 'Classroom must not poll homepage APIs');
+        await cdp.evaluate(`document.getElementById('rc-tab-auto-join').click()`);
+        assert.equal(await cdp.evaluate(`document.getElementById('rc-auto-join-enabled').checked`), true);
+        assert.equal(await cdp.evaluate(`document.getElementById('rc-auto-join-classroomIds').value`), '999');
+        await waitForText(cdp, '#rc-auto-join-status', '已在课堂内');
+        await cdp.evaluate(`document.getElementById('rc-auto-join-stop').click()`);
+        assert.equal(await cdp.evaluate(`document.getElementById('rc-auto-join-enabled').checked`), false);
+
+        await cdp.send('Page.navigate', { url: fixture.url + 'v2/web/index' });
+        await waitFor(() => cdp.evaluate(`!!document.getElementById('rc-auto-join-enabled')`), 'homepage after stop');
+        assert.equal(await cdp.evaluate(`document.getElementById('rc-auto-join-enabled').checked`), false);
+        assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.length`), 0);
+        assert.deepEqual(runtimeErrors, []);
     } finally {
         await closeBrowser(browser, cdp);
         cdp?.close();
