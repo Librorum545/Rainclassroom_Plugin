@@ -533,6 +533,36 @@ test('auto-join settings drive homepage discovery and fullscreen navigation in E
         assert.equal(await cdp.evaluate(`document.getElementById('rc-auto-join-enabled').checked`), false);
         assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.length`), 0);
 
+        const assertCancelRestoresSettings = async () => {
+            const result = await cdp.evaluate(`(() => {
+                const field = name => document.getElementById('rc-auto-join-' + name);
+                const snapshot = () => ({
+                    enabled: field('enabled').checked,
+                    interval: field('interval').value,
+                    classroomIds: field('classroomIds').value,
+                    expiresAt: field('expiresAt').value,
+                    stored: localStorage.getItem('fixture-gm-rc_auto_join_settings_v1'),
+                    status: field('status').textContent,
+                });
+                const before = snapshot();
+                field('enabled').checked = !before.enabled;
+                field('interval').value = '4';
+                field('classroomIds').value = 'draft-filter';
+                field('expiresAt').value = '2000-01-01T00:00';
+                field('cancel').click();
+                return { before, after: snapshot() };
+            })()`);
+            assert.deepEqual(result.after, result.before, 'Cancel must restore applied settings without saving or changing detection status');
+        };
+        await assertCancelRestoresSettings();
+        const actions = await cdp.evaluate(`(() => {
+            const stop = document.getElementById('rc-auto-join-stop').getBoundingClientRect();
+            const cancel = document.getElementById('rc-auto-join-cancel').getBoundingClientRect();
+            return { stopRight: stop.right, stopTop: stop.top, cancelLeft: cancel.left, cancelTop: cancel.top };
+        })()`);
+        assert.ok(actions.cancelLeft >= actions.stopRight && actions.cancelTop === actions.stopTop,
+            'Cancel must appear to the right of Stop on desktop');
+
         await cdp.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
         const layout = await cdp.evaluate(`(() => {
             const panel = document.getElementById('rc-panel-container');
@@ -557,12 +587,13 @@ test('auto-join settings drive homepage discovery and fullscreen navigation in E
         assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.length`), 0);
 
         await cdp.evaluate(`(() => {
-            document.getElementById('rc-auto-join-expiresAt').value = '';
+            document.getElementById('rc-auto-join-expiresAt').value = '2099-01-02T03:04';
             document.getElementById('rc-auto-join-form').requestSubmit();
         })()`);
         await waitForText(cdp, '#rc-auto-join-status', '等待所选班级开课');
         assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.length`), 3);
         assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.every(request => request.credentials === 'include')`), true);
+        await assertCancelRestoresSettings();
         await cdp.evaluate(`window.fixtureAutoJoin.setLessons([
             { lessonId: 'fixture-auto-join', classroomId: '999', classroomName: '<Physics>' },
             { lessonId: 'unrelated', classroomId: '888', status: 1 },
@@ -576,6 +607,7 @@ test('auto-join settings drive homepage discovery and fullscreen navigation in E
         await waitForText(cdp, '#rc-auto-join-status', '已在课堂内');
         await cdp.evaluate(`document.getElementById('rc-auto-join-stop').click()`);
         assert.equal(await cdp.evaluate(`document.getElementById('rc-auto-join-enabled').checked`), false);
+        await assertCancelRestoresSettings();
 
         await cdp.send('Page.navigate', { url: fixture.url + 'v2/web/index' });
         await waitFor(() => cdp.evaluate(`!!document.getElementById('rc-auto-join-enabled')`), 'homepage after stop');

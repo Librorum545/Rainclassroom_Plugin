@@ -76,6 +76,12 @@ test('auto-join settings reject invalid intervals, IDs and dates before starting
     assert.equal(h.calls.length, 0); assert.equal(h.settings().enabled, false);
 });
 
+test('classroom filters accept ASCII and Chinese commas and whitespace, removing duplicate IDs', () => {
+    const h = harness();
+    h.enable({ classroomIds: ' 1919809，1919810\uff0c1919811 1919809\t1919812\n1919813 ' });
+    assert.equal(h.settings().classroomIds, '1919809, 1919810, 1919811, 1919812, 1919813');
+});
+
 test('homepage discovery uses session credentials and navigates once to the reference fullscreen route', async () => {
     const h = harness({ fetch: async () => response(live()) }); h.enable();
     await h.advance(0);

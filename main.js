@@ -6,7 +6,7 @@
 // @updateURL    https://raw.githubusercontent.com/Librorum545/Rainclassroom_Plugin/main/main.js
 // @downloadURL  https://raw.githubusercontent.com/Librorum545/Rainclassroom_Plugin/main/main.js
 // @description  Download Rain Classroom resources, with optional classroom entry and quiz assistance
-// @description:zh-CN 雨课堂课件与录播下载，可选自动进课堂和答题辅助
+// @description:zh-CN 雨课堂课件与录播下载，可选自动进入课堂和答题辅助
 // @author       Librorum
 // @match        https://pro.yuketang.cn/*
 // @icon         https://pro.yuketang.cn/favicon.ico
@@ -3869,7 +3869,7 @@
                 <nav id="rc-tabs" aria-label="助手功能">
                     <button id="rc-tab-download" aria-pressed="true">课件与录播</button>
                     <button id="rc-tab-answer" aria-pressed="false">答题助手</button>
-                    <button id="rc-tab-auto-join" aria-pressed="false">自动进课堂</button>
+                    <button id="rc-tab-auto-join" aria-pressed="false">自动进入课堂</button>
                 </nav>
                 <section id="rc-download-view">
                 <!-- Stats Bar -->
@@ -3953,15 +3953,15 @@
                 <section id="rc-auto-join-view" hidden>
                     <div id="rc-auto-join-status" role="status" aria-live="polite"></div>
                     <form id="rc-auto-join-form">
-                        <label class="rc-check"><input id="rc-auto-join-enabled" type="checkbox">开启自动进课堂</label>
+                        <label class="rc-check"><input id="rc-auto-join-enabled" type="checkbox">开启自动进入课堂</label>
                         <label>班级 ID（可留空）<input id="rc-auto-join-classroomIds" type="text" autocomplete="off" maxlength="10200" placeholder="多个 ID 用逗号分隔"></label>
                         <div class="rc-auto-join-fields">
                             <label>检测间隔（秒）<input id="rc-auto-join-interval" type="number" min="5" max="300" step="1" required></label>
                             <label>截止时间（可留空）<input id="rc-auto-join-expiresAt" type="datetime-local"></label>
                         </div>
-                        <div class="rc-form-actions"><button type="submit">保存并应用</button><button id="rc-auto-join-stop" type="button">立即停用</button></div>
+                        <div class="rc-form-actions"><button type="submit">保存并应用</button><button id="rc-auto-join-stop" type="button">立即停用</button><button id="rc-auto-join-cancel" type="button">取消修改</button></div>
                     </form>
-                    <p class="rc-help">进入课堂会离开当前页面。下载或保存未完成、已开启的 AI 答题密钥仅在本页有效时，将暂缓进入。答题仍按“答题助手”的设置运行。</p>
+                    <p class="rc-help">进入课堂会离开当前页面。下载或保存未完成、已开启的 AI 答题密钥仅在本页有效时，将暂缓进入。</p>
                     <div id="rc-auto-join-lessons" aria-live="polite"></div>
                 </section>
             </div>
@@ -4379,7 +4379,7 @@
     const AUTO_JOIN_PATHS = ['/api/v3/classroom/on-lesson', '/mooc-api/v1/lms/classroom/on-lesson', '/apiv3/classroom/on-lesson'];
     let autoJoinSettings = { ...AUTO_JOIN_DEFAULTS };
     const autoJoinState = { timer: null, controller: null, busy: false, navigating: false, revision: 0,
-        failures: 0, message: '自动进课堂已关闭', lessons: [], preferredPath: '', suspended: false };
+        failures: 0, message: '自动进入课堂已关闭', lessons: [], preferredPath: '', suspended: false };
 
     function autoJoinId(value) {
         if (typeof value === 'number' && !Number.isSafeInteger(value)) return '';
@@ -4532,7 +4532,7 @@
         if (!autoJoinSettings.expiresAt || autoJoinSettings.expiresAt > Date.now()) return false;
         applyAutoJoinSettings({ ...autoJoinSettings, enabled: false });
         try { sharedStorageSet(AUTO_JOIN_SETTINGS_KEY, autoJoinSettings); } catch (err) {}
-        setAutoJoinMessage('已到截止时间，自动进课堂已停止');
+        setAutoJoinMessage('已到截止时间，自动进入课堂已停止');
         syncAutoJoinForm();
         return true;
     }
@@ -4599,10 +4599,10 @@
                 applyAutoJoinSettings({ ...autoJoinSettings, enabled: false });
                 try { sharedStorageSet(AUTO_JOIN_SETTINGS_KEY, autoJoinSettings); } catch (error) {}
                 syncAutoJoinForm();
-                setAutoJoinMessage('登录已失效，请重新登录后启用自动进课堂', 'warn');
+                setAutoJoinMessage('登录已失效，请重新登录后启用自动进入课堂', 'warn');
             } else {
                 autoJoinState.failures++;
-                setAutoJoinMessage('自动进课堂检测失败：' + err.message + '；稍后重试', 'warn');
+                setAutoJoinMessage('自动进入课堂检测失败：' + err.message + '；稍后重试', 'warn');
             }
         } finally {
             autoJoinState.busy = false;
@@ -4617,7 +4617,7 @@
         autoJoinState.controller?.abort();
         autoJoinSettings = settings;
         autoJoinState.failures = 0;
-        setAutoJoinMessage(settings.enabled ? '自动进课堂已开启，等待检测' : '自动进课堂已关闭');
+        setAutoJoinMessage(settings.enabled ? '自动进入课堂已开启，等待检测' : '自动进入课堂已关闭');
         scheduleAutoJoinCheck();
     }
 
@@ -4654,6 +4654,7 @@
             try { sharedStorageSet(AUTO_JOIN_SETTINGS_KEY, autoJoinSettings); }
             catch (err) { setAutoJoinMessage('本页已停用，但设置未写入存储', 'warn'); }
         });
+        field('cancel').addEventListener('click', syncAutoJoinForm);
     }
 
     function setupAutoJoinMonitor() {
