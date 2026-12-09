@@ -506,18 +506,20 @@ test('headless browser fixture covers userscript injection and classroom flows',
     }
 });
 
-test('auto-join settings drive homepage discovery and fullscreen navigation in Edge', { timeout: 60000 }, async t => {
+test('auto-join opens one tab per live period and keeps the homepage and prior classroom tabs', { timeout: 60000 }, async t => {
     const browserPath = findBrowser();
     if (!browserPath || typeof WebSocket !== 'function') { t.skip('Requires Edge/Chrome and Node.js 22+'); return; }
     const fixture = await startFixtureServer();
     const profileDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'rc-auto-join-browser-'));
     let browser;
     let cdp;
+    let classroom;
     const runtimeErrors = [];
     try {
         browser = spawn(browserPath, [
             '--edge-skip-compat-layer-relaunch',
             '--headless=new', '--disable-gpu', '--disable-extensions', '--disable-background-networking',
+            '--disable-popup-blocking',
             '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
             '--remote-allow-origins=*', `--user-data-dir=${profileDir}`, 'about:blank',
         ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
@@ -594,17 +596,44 @@ test('auto-join settings drive homepage discovery and fullscreen navigation in E
         assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.length`), 3);
         assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.every(request => request.credentials === 'include')`), true);
         await assertCancelRestoresSettings();
-        await cdp.evaluate(`window.fixtureAutoJoin.setLessons([
+        const classroomPath = '/lesson/fullscreen/v3/fixture-auto-join';
+        const listUrl = new URL('/json/list', endpoint);
+        listUrl.protocol = 'http:';
+        const classroomTabs = async () => {
+            const targets = await (await fetch(listUrl)).json();
+            return targets.filter(target => target.type === 'page' && target.url === new URL(classroomPath, fixture.url).href);
+        };
+        const announceLesson = () => cdp.evaluate(`window.fixtureAutoJoin.setLessons([
             { lessonId: 'fixture-auto-join', classroomId: '999', classroomName: '<Physics>' },
             { lessonId: 'unrelated', classroomId: '888', status: 1 },
         ])`);
-        await waitFor(() => cdp.evaluate(`location.pathname === '/lesson/fullscreen/v3/fixture-auto-join' && !!document.getElementById('rc-panel-container')`),
-            'API-discovered classroom navigation');
-        assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.length`), 0, 'Classroom must not poll homepage APIs');
-        await cdp.evaluate(`document.getElementById('rc-tab-auto-join').click()`);
-        assert.equal(await cdp.evaluate(`document.getElementById('rc-auto-join-enabled').checked`), true);
-        assert.equal(await cdp.evaluate(`document.getElementById('rc-auto-join-classroomIds').value`), '999');
-        await waitForText(cdp, '#rc-auto-join-status', '已在课堂内');
+        await announceLesson();
+        const [firstTab] = await waitFor(async () => {
+            const tabs = await classroomTabs();
+            return tabs.length === 1 && tabs;
+        }, 'first classroom tab');
+        classroom = new CdpClient(firstTab.webSocketDebuggerUrl);
+        await classroom.connect();
+        await waitForText(classroom, '#rc-auto-join-status', '已在课堂内');
+        assert.equal(await classroom.evaluate(`window.fixtureAutoJoin.requests.length`), 0, 'Classroom must not poll homepage APIs');
+        assert.equal(await classroom.evaluate(`document.getElementById('rc-auto-join-enabled').checked`), true);
+        assert.equal(await classroom.evaluate(`document.getElementById('rc-auto-join-classroomIds').value`), '999');
+        assert.equal(await cdp.evaluate('location.pathname'), '/v2/web/index');
+        const requests = await cdp.evaluate('window.fixtureAutoJoin.requests.length');
+        await waitFor(async () => await cdp.evaluate('window.fixtureAutoJoin.requests.length') > requests, 'continued homepage polling');
+        assert.deepEqual((await classroomTabs()).map(tab => tab.id), [firstTab.id], 'one tab while the lesson stays live');
+
+        await cdp.evaluate('window.fixtureAutoJoin.setLessons([])');
+        await waitForText(cdp, '#rc-auto-join-status', '等待所选班级开课');
+        assert.deepEqual((await classroomTabs()).map(tab => tab.id), [firstTab.id], 'the ended classroom tab stays open');
+
+        await announceLesson();
+        const reopened = await waitFor(async () => {
+            const tabs = await classroomTabs();
+            return tabs.length === 2 && tabs;
+        }, 'second opening of the same classroom');
+        assert.ok(reopened.some(tab => tab.id === firstTab.id), 'the original classroom tab is retained');
+
         await cdp.evaluate(`document.getElementById('rc-auto-join-stop').click()`);
         assert.equal(await cdp.evaluate(`document.getElementById('rc-auto-join-enabled').checked`), false);
         await assertCancelRestoresSettings();
@@ -615,6 +644,7 @@ test('auto-join settings drive homepage discovery and fullscreen navigation in E
         assert.equal(await cdp.evaluate(`window.fixtureAutoJoin.requests.length`), 0);
         assert.deepEqual(runtimeErrors, []);
     } finally {
+        classroom?.close();
         await closeBrowser(browser, cdp);
         cdp?.close();
         await new Promise(resolve => fixture.server.close(resolve));

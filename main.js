@@ -2,7 +2,7 @@
 // @name         Rain Classroom Courseware Plugin
 // @name:zh-CN   雨课堂课程助手
 // @namespace    https://github.com/Librorum545/Rainclassroom_Plugin
-// @version      1.8.0
+// @version      1.8.1
 // @updateURL    https://raw.githubusercontent.com/Librorum545/Rainclassroom_Plugin/main/main.js
 // @downloadURL  https://raw.githubusercontent.com/Librorum545/Rainclassroom_Plugin/main/main.js
 // @description  Download Rain Classroom resources, with optional classroom entry and quiz assistance
@@ -18,6 +18,7 @@
 // @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
 // @grant        GM_addStyle
+// @grant        GM_openInTab
 // @grant        unsafeWindow
 // @connect      pro.yuketang.cn
 // @connect      yuketang.cn
@@ -3961,7 +3962,7 @@
                         </div>
                         <div class="rc-form-actions"><button type="submit">保存并应用</button><button id="rc-auto-join-stop" type="button">立即停用</button><button id="rc-auto-join-cancel" type="button">取消修改</button></div>
                     </form>
-                    <p class="rc-help">进入课堂会离开当前页面。下载或保存未完成、已开启的 AI 答题密钥仅在本页有效时，将暂缓进入。</p>
+                    <p class="rc-help">课堂会在新标签页打开，课程首页会继续检测。已开启的 AI 答题密钥仅在本页有效时，将暂缓进入。</p>
                     <div id="rc-auto-join-lessons" aria-live="polite"></div>
                 </section>
             </div>
@@ -4373,12 +4374,12 @@
 
     // ==================== Optional homepage classroom entry ====================
     const AUTO_JOIN_SETTINGS_KEY = 'rc_auto_join_settings_v1';
-    const AUTO_JOIN_PRESENCE_KEY = 'rc_auto_join_presence_v1';
+    const AUTO_JOIN_OPENED_KEY = 'rc_auto_join_opened_v1';
     const AUTO_JOIN_DEFAULTS = { enabled: false, interval: 15, classroomIds: '', expiresAt: 0 };
     // API candidates and fullscreen route follow ZaytsevZY/yuketang-helper-auto.
     const AUTO_JOIN_PATHS = ['/api/v3/classroom/on-lesson', '/mooc-api/v1/lms/classroom/on-lesson', '/apiv3/classroom/on-lesson'];
     let autoJoinSettings = { ...AUTO_JOIN_DEFAULTS };
-    const autoJoinState = { timer: null, controller: null, busy: false, navigating: false, revision: 0,
+    const autoJoinState = { timer: null, controller: null, busy: false, revision: 0,
         failures: 0, message: '自动进入课堂已关闭', lessons: [], preferredPath: '', suspended: false };
 
     function autoJoinId(value) {
@@ -4430,32 +4431,6 @@
     function autoJoinCurrentLesson() {
         const match = /^\/lesson\/(?:fullscreen|student)\/v3\/([\w-]+)\/?$/.exec(location.pathname);
         return match ? autoJoinId(match[1]) : '';
-    }
-
-    function readAutoJoinPresence() {
-        const entries = JSON.parse(localStorage.getItem(AUTO_JOIN_PRESENCE_KEY) || '{}');
-        if (!entries || typeof entries !== 'object' || Array.isArray(entries)) throw new Error('课堂去重记录无效');
-        return Object.fromEntries(Object.entries(entries).filter(([id, entry]) => autoJoinId(id)
-            && entry && typeof entry.owner === 'string' && Number.isFinite(entry.until) && entry.until > Date.now()));
-    }
-
-    async function withAutoJoinPresence(work) {
-        const update = () => {
-            const entries = readAutoJoinPresence();
-            const result = work(entries);
-            localStorage.setItem(AUTO_JOIN_PRESENCE_KEY, JSON.stringify(entries));
-            return result;
-        };
-        if (navigator.locks) return navigator.locks.request(AUTO_JOIN_PRESENCE_KEY, update);
-        return update();
-    }
-
-    async function recordAutoJoinPresence() {
-        if (!IS_TOP_WINDOW || autoJoinState.suspended) return;
-        const id = autoJoinCurrentLesson();
-        if (!id) return;
-        try { await withAutoJoinPresence(entries => { entries[id] = { owner: frameId, until: Date.now() + 45000 }; }); }
-        catch (err) { /* Presence is advisory; failed storage must not interrupt the classroom. */ }
     }
 
     function parseAutoJoinLessons(payload) {
@@ -4523,7 +4498,7 @@
     function scheduleAutoJoinCheck(delay = 0) {
         clearTimeout(autoJoinState.timer);
         autoJoinState.timer = null;
-        if (!IS_TOP_WINDOW || autoJoinState.suspended || !autoJoinSettings.enabled || autoJoinState.navigating) return;
+        if (!IS_TOP_WINDOW || autoJoinState.suspended || !autoJoinSettings.enabled) return;
         const left = autoJoinSettings.expiresAt ? Math.max(0, autoJoinSettings.expiresAt - Date.now()) : Infinity;
         autoJoinState.timer = setTimeout(() => { autoJoinState.timer = null; runAutoJoinCheck(); }, Math.min(delay, left));
     }
@@ -4537,10 +4512,7 @@
         return true;
     }
 
-    function autoJoinNavigationBlock() {
-        if (STATE.isProcessing || STATE.downloadQueue.length || STATE.runningItems.size || STATE.readyFiles.size) {
-            return '检测到课堂；下载或保存尚未完成，暂缓进入';
-        }
+    function autoJoinTabOpenBlock() {
         if (quizSettings.enabled && quizSettings.mode !== 'random' && quizSettings.apiKey
             && (!quizSettings.rememberKey || !hasManagerStorage)) {
             return '检测到课堂；AI Key 仅在本页有效，请先记住密钥或停用答题再自动进入';
@@ -4548,8 +4520,51 @@
         return '';
     }
 
+    function applyAutoJoinObservation(lessons, startedAt, stillCurrent) {
+        const update = () => {
+            if (!stillCurrent() || stopExpiredAutoJoin()) return;
+            const previous = JSON.parse(localStorage.getItem(AUTO_JOIN_OPENED_KEY) || '{}');
+            if (previous.startedAt > startedAt) return;
+
+            autoJoinState.lessons = lessons;
+            autoJoinState.failures = 0;
+            renderAutoJoinStatus();
+            // A classroom stays claimed for as long as the API lists it, even if its tab closes.
+            const liveIds = new Set(lessons.map(lesson => lesson.lessonId));
+            const opened = new Set(previous.opened?.filter(id => liveIds.has(id)));
+            const save = () => localStorage.setItem(AUTO_JOIN_OPENED_KEY,
+                JSON.stringify({ startedAt, opened: [...opened] }));
+
+            const filter = new Set(autoJoinSettings.classroomIds.split(/[,\s]+/).filter(Boolean));
+            const matches = lessons.filter(item => !filter.size || filter.has(item.classroomId));
+            const lesson = matches.length === 1 ? matches[0] : null;
+            const alreadyOpened = lesson && opened.has(lesson.lessonId);
+            const blocked = lesson && !alreadyOpened && autoJoinTabOpenBlock();
+            if (lesson && !alreadyOpened && !blocked) opened.add(lesson.lessonId);
+            save();
+
+            if (!matches.length) { setAutoJoinMessage(filter.size ? '等待所选班级开课' : '等待开课'); return; }
+            if (!lesson) { setAutoJoinMessage('检测到多个课堂，请填写班级 ID 缩小范围'); return; }
+            if (blocked) { setAutoJoinMessage(blocked, 'warn'); return; }
+            if (!alreadyOpened) {
+                const url = new URL('/lesson/fullscreen/v3/' + encodeURIComponent(lesson.lessonId), location.origin);
+                try {
+                    if (typeof GM_openInTab !== 'function') throw new Error('当前脚本管理器不支持自动打开新标签页');
+                    GM_openInTab(url.href, { active: true });
+                } catch (err) {
+                    opened.delete(lesson.lessonId);
+                    save();
+                    throw err;
+                }
+                recordDiagnosticEvent('auto-join', 'navigation', '', { lessonId: lesson.lessonId, classroomId: lesson.classroomId });
+            }
+            setAutoJoinMessage('已打开课堂标签页：' + (lesson.title || lesson.lessonId));
+        };
+        return navigator.locks ? navigator.locks.request(AUTO_JOIN_OPENED_KEY, update) : update();
+    }
+
     async function runAutoJoinCheck() {
-        if (!IS_TOP_WINDOW || autoJoinState.suspended || autoJoinState.busy || autoJoinState.navigating || !autoJoinSettings.enabled) return;
+        if (!IS_TOP_WINDOW || autoJoinState.suspended || autoJoinState.busy || !autoJoinSettings.enabled) return;
         if (stopExpiredAutoJoin()) return;
         const revision = autoJoinState.revision;
         const sourceUrl = location.href;
@@ -4561,38 +4576,10 @@
                 setAutoJoinMessage(autoJoinCurrentLesson() ? '已在课堂内，自动进入待命' : '等待已登录的课程首页');
                 return;
             }
+            const startedAt = Date.now();
             const lessons = await fetchAutoJoinLessons(revision);
             if (revision !== autoJoinState.revision || stopExpiredAutoJoin() || !stillCurrent()) return;
-            autoJoinState.lessons = lessons;
-            autoJoinState.failures = 0;
-            renderAutoJoinStatus();
-            const filter = new Set(autoJoinSettings.classroomIds.split(/[,\s]+/).filter(Boolean));
-            const matches = lessons.filter(item => !filter.size || filter.has(item.classroomId));
-            if (!matches.length) { setAutoJoinMessage(filter.size ? '等待所选班级开课' : '等待开课'); return; }
-            if (matches.length > 1) { setAutoJoinMessage('检测到多个课堂，请填写班级 ID 缩小范围'); return; }
-            const lesson = matches[0];
-            const blocked = autoJoinNavigationBlock();
-            if (blocked) { setAutoJoinMessage(blocked, 'warn'); return; }
-            const claimed = await withAutoJoinPresence(entries => {
-                if (!stillCurrent() || autoJoinNavigationBlock() || (autoJoinSettings.expiresAt && autoJoinSettings.expiresAt <= Date.now())) return false;
-                if (entries[lesson.lessonId]) return false;
-                entries[lesson.lessonId] = { owner: frameId, until: Date.now() + 30000 };
-                return true;
-            });
-            if (!claimed) { setAutoJoinMessage('课堂已在其他页面打开，或进入条件已改变'); return; }
-            if (!stillCurrent() || autoJoinNavigationBlock() || stopExpiredAutoJoin()) {
-                await withAutoJoinPresence(entries => { if (entries[lesson.lessonId]?.owner === frameId) delete entries[lesson.lessonId]; });
-                return;
-            }
-            setAutoJoinMessage('正在进入：' + (lesson.title || lesson.lessonId));
-            recordDiagnosticEvent('auto-join', 'navigation', '', { lessonId: lesson.lessonId, classroomId: lesson.classroomId });
-            autoJoinState.navigating = true;
-            try { PAGE_WINDOW.location.assign('/lesson/fullscreen/v3/' + encodeURIComponent(lesson.lessonId)); }
-            catch (err) {
-                autoJoinState.navigating = false;
-                await withAutoJoinPresence(entries => { if (entries[lesson.lessonId]?.owner === frameId) delete entries[lesson.lessonId]; });
-                throw err;
-            }
+            await applyAutoJoinObservation(lessons, startedAt, stillCurrent);
         } catch (err) {
             if (revision !== autoJoinState.revision) return;
             if (err.authentication) {
@@ -4659,18 +4646,16 @@
 
     function setupAutoJoinMonitor() {
         const rearm = () => {
-            recordAutoJoinPresence();
             if (!autoJoinState.busy) scheduleAutoJoinCheck();
         };
         let lastUrl = location.href;
         setInterval(() => {
-            recordAutoJoinPresence();
             if (lastUrl !== location.href) { lastUrl = location.href; rearm(); }
         }, 10000);
         window.addEventListener('popstate', rearm);
         window.addEventListener('hashchange', rearm);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) rearm(); });
-        window.addEventListener('pageshow', () => { autoJoinState.suspended = false; autoJoinState.navigating = false; rearm(); });
+        window.addEventListener('pageshow', () => { autoJoinState.suspended = false; rearm(); });
         window.addEventListener('pagehide', () => {
             autoJoinState.suspended = true;
             autoJoinState.revision++;

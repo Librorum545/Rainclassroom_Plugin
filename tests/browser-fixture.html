@@ -16,6 +16,7 @@
     window.GM_addStyle = css => { const style = document.createElement('style'); style.textContent = css; document.head.append(style); };
     window.GM_getValue = (key, fallback) => JSON.parse(localStorage.getItem('fixture-gm-' + key) || 'null') ?? fallback;
     window.GM_setValue = (key, value) => localStorage.setItem('fixture-gm-' + key, JSON.stringify(value));
+    window.GM_openInTab = url => window.open(url, '_blank', 'noopener');
     class FakeSocket extends EventTarget {
         constructor(url) { super(); this.url = url; }
         emit(data) { this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) })); }
