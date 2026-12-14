@@ -33,7 +33,7 @@
 
 安装本项目不需要安装其他脚本库或额外依赖。请按照以下方法之一安装：
 
-1. 从 URL 安装（推荐）：打开 Tampermonkey 管理面板的 `实用工具 - 从 URL 安装`，输入 [main.js 的 Raw 链接](https://raw.githubusercontent.com/Librorum545/Rainclassroom_Plugin/main/main.js)，并确认安装。请使用此原始脚本链接，不要使用 GitHub 仓库首页或文件预览页的地址。
+1. 从 URL 安装（推荐）：打开 Tampermonkey 管理面板的 `实用工具 - 从 URL 安装`，输入 [main.js 的 Raw 链接](https://raw.githubusercontent.com/Librorum545/Rainclassroom_Plugin/experiment/main.js)，并确认安装。请使用此原始脚本链接，不要使用 GitHub 仓库首页或文件预览页的地址。
 2. 导入脚本文件：`实用工具 - 导入`
 3. 新建脚本并粘贴：将 [`main.js`](main.js) 的**完整内容**粘贴到编辑器中并保存，请注意完整保留顶部的 `// ==UserScript==` 元数据，尤其是 `@match`、`@grant` 和 `@connect` 字段。
 

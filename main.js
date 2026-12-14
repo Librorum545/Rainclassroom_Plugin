@@ -3,8 +3,8 @@
 // @name:zh-CN   雨课堂课程助手
 // @namespace    https://github.com/Librorum545/Rainclassroom_Plugin
 // @version      1.8.1
-// @updateURL    https://raw.githubusercontent.com/Librorum545/Rainclassroom_Plugin/main/main.js
-// @downloadURL  https://raw.githubusercontent.com/Librorum545/Rainclassroom_Plugin/main/main.js
+// @updateURL    https://raw.githubusercontent.com/Librorum545/Rainclassroom_Plugin/experiment/main.js
+// @downloadURL  https://raw.githubusercontent.com/Librorum545/Rainclassroom_Plugin/experiment/main.js
 // @description  Download Rain Classroom resources, with optional classroom entry and quiz assistance
 // @description:zh-CN 雨课堂课件与录播下载，可选自动进入课堂和答题辅助
 // @author       Librorum
